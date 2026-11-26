@@ -5,6 +5,7 @@ from .axi4lite import AXI4Lite, FlatAXI4Lite
 from .avalon import Avalon, FlatAvalon
 from .wishbone import Wishbone, FlatWishbone
 from .obi import OBI, FlatOBI
+from .tlul import TLUL, FlatTLUL
 
 ALL_CPUIF = [
     Passthrough(),
@@ -18,6 +19,8 @@ ALL_CPUIF = [
     FlatAvalon(),
     OBI(),
     FlatOBI(),
+    TLUL(),
+    FlatTLUL(),
     Wishbone(),
     FlatWishbone()
 ]

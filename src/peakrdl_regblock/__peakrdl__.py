@@ -7,7 +7,7 @@ from peakrdl.config import schema
 from peakrdl.plugins.entry_points import get_entry_points
 
 from .exporter import RegblockExporter
-from .cpuif import CpuifBase, apb3, apb4, axi4lite, passthrough, avalon, obi, wishbone
+from .cpuif import CpuifBase, apb3, apb4, axi4lite, passthrough, avalon, obi, wishbone, tlul
 from .udps import ALL_UDPS
 
 if TYPE_CHECKING:
@@ -44,6 +44,8 @@ class Exporter(ExporterSubcommandPlugin):
             "wishbone-flat": wishbone.Wishbone_Cpuif_flattened,
             "obi": obi.OBI_Cpuif,
             "obi-flat": obi.OBI_Cpuif_flattened,
+            "tl-ul": tlul.TLUL_Cpuif,
+            "tl-ul-flat": tlul.TLUL_Cpuif_flattened,
         }
 
         # Load any cpuifs specified via entry points
