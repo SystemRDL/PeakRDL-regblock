@@ -37,11 +37,17 @@ Protocol Details
   ``d_param`` and ``d_sink`` are always 0.
 * Error responses are signaled using ``d_denied``. ``d_corrupt`` is also set on a
   denied ``AccessAckData``, as required by the specification.
-* A request with a non-zero ``a_param``, a ``Put`` with ``a_corrupt`` set, or a
-  request with an opcode that is not legal in TL-UL, is not forwarded to the
-  register block and is responded to with ``d_denied``.
-* Only one transaction is handled at a time. ``a_ready`` is deasserted from the
-  cycle after a request is accepted until its D-channel response has been accepted.
+* A request that breaks the TL-UL rules is not forwarded to the register block and is
+  responded to with ``d_denied``: a non-zero ``a_param``, an opcode that is not legal in
+  TL-UL, a ``Put`` with ``a_corrupt`` set, an ``a_size`` larger than the bus, an
+  ``a_address`` not aligned to ``a_size``, or an ``a_mask`` that does not cover exactly
+  the byte lanes named by ``a_size`` and ``a_address`` (for ``PutPartialData``, that
+  sets a byte lane outside of them).
+* Only one transaction is handled at a time. A request is forwarded to the register block
+  in the cycle it is accepted, and its D-channel response is valid from the following
+  cycle at the earliest. ``a_ready`` is deasserted from the cycle after a request is
+  accepted until its D-channel response has been accepted, and while the register block
+  stalls requests.
 
 .. note::
     Older versions of the TileLink specification, as well as OpenTitan's TL-UL

@@ -11,6 +11,7 @@ end
 `endif // SYNTHESIS
 
 {% endif -%}
+{%- set lane_bits = clog2(cpuif.data_width_bytes) -%}
 
 // TileLink opcodes
 typedef enum logic [2:0] {
@@ -36,40 +37,62 @@ logic [$bits({{cpuif.signal("d_size")}})-1:0]   tl_size_q;
 // Request decode
 logic tl_a_is_get;
 logic tl_a_is_put;
-logic tl_a_is_legal;
-assign tl_a_is_get   = ({{cpuif.signal("a_opcode")}} == TlGet);
-assign tl_a_is_put   = ({{cpuif.signal("a_opcode")}} == TlPutFullData) || ({{cpuif.signal("a_opcode")}} == TlPutPartialData);
-// a_param is reserved in TL-UL. A Put with corrupt data is not performed.
-assign tl_a_is_legal = ({{cpuif.signal("a_param")}} == '0) &&
-                       (tl_a_is_get || (tl_a_is_put && !{{cpuif.signal("a_corrupt")}}));
+assign tl_a_is_get = ({{cpuif.signal("a_opcode")}} == TlGet);
+assign tl_a_is_put = ({{cpuif.signal("a_opcode")}} == TlPutFullData) || ({{cpuif.signal("a_opcode")}} == TlPutPartialData);
 
-// Register block request fields
-logic [$bits(cpuif_addr)-1:0]     tl_a_addr;
-logic [$bits(cpuif_wr_biten)-1:0] tl_a_biten;
+// Request legality. TL-UL requires a_size to fit the bus and a_address to be aligned to it.
+// a_mask must cover exactly the byte lanes a_size and a_address name, except a PutPartialData's,
+// which must only stay within them.
+logic [{{cpuif.data_width_bytes-1}}:0] tl_a_lanes; // Byte lanes named by a_size and a_address
+logic tl_a_size_ok;
+logic tl_a_aligned;
+logic tl_a_mask_ok;
+logic tl_a_is_legal;
 {%- if cpuif.data_width_bytes == 1 %}
-assign tl_a_addr = {{cpuif.signal("a_address")}}[{{cpuif.addr_width-1}}:0];
+assign tl_a_lanes   = 1'b1;
+assign tl_a_size_ok = ({{cpuif.signal("a_size")}} == '0);
+assign tl_a_aligned = 1'b1;
 {%- else %}
-assign tl_a_addr = { {{-cpuif.signal("a_address")}}[{{cpuif.addr_width-1}}:{{clog2(cpuif.data_width_bytes)}}], {{clog2(cpuif.data_width_bytes)}}'b0};
-{%- endif %}
 always_comb begin
     for (int i = 0; i < {{cpuif.data_width_bytes}}; i++) begin
-        tl_a_biten[i*8 +: 8] = {8{ {{-cpuif.signal("a_mask")}}[i]}};
+        tl_a_lanes[i] = ({{lane_bits}}'(i) >> {{cpuif.signal("a_size")}}) == ({{cpuif.signal("a_address")}}[{{lane_bits-1}}:0] >> {{cpuif.signal("a_size")}});
     end
 end
+assign tl_a_size_ok = ({{cpuif.signal("a_size")}} <= {{lane_bits}});
+assign tl_a_aligned = ({{cpuif.signal("a_address")}}[{{lane_bits-1}}:0] & ~({ {{-lane_bits}}{1'b1}} << {{cpuif.signal("a_size")}})) == '0;
+{%- endif %}
+assign tl_a_mask_ok  = ({{cpuif.signal("a_opcode")}} == TlPutPartialData) ? (({{cpuif.signal("a_mask")}} & ~tl_a_lanes) == '0)
+                                                              : ({{cpuif.signal("a_mask")}} == tl_a_lanes);
+// a_param is reserved in TL-UL. A Put with corrupt data is not performed.
+assign tl_a_is_legal = ({{cpuif.signal("a_param")}} == '0) && tl_a_size_ok && tl_a_aligned && tl_a_mask_ok &&
+                       (tl_a_is_get || (tl_a_is_put && !{{cpuif.signal("a_corrupt")}}));
 
 // Handshakes and events
 logic tl_a_accept; // A channel handshake
 logic tl_d_accept; // D channel handshake
-logic tl_req_fwd;  // Accepted request is forwarded to the register block
 logic tl_req_deny; // Accepted request is answered directly with a denied response
 logic tl_rsp_ack;  // Register block completed the forwarded request
 logic tl_rsp_load; // A D response becomes valid
 assign tl_a_accept = {{cpuif.signal("a_valid")}} && {{cpuif.signal("a_ready")}};
 assign tl_d_accept = {{cpuif.signal("d_valid")}} && {{cpuif.signal("d_ready")}};
-assign tl_req_fwd  = tl_a_accept && tl_a_is_legal;
 assign tl_req_deny = tl_a_accept && !tl_a_is_legal;
 assign tl_rsp_ack  = cpuif_rd_ack || cpuif_wr_ack;
 assign tl_rsp_load = tl_req_deny || tl_rsp_ack;
+
+// A legal request is forwarded to the register block in the cycle it is accepted
+assign cpuif_req       = tl_a_accept && tl_a_is_legal;
+assign cpuif_req_is_wr = tl_a_is_put;
+{%- if cpuif.data_width_bytes == 1 %}
+assign cpuif_addr      = {{cpuif.signal("a_address")}}[{{cpuif.addr_width-1}}:0];
+{%- else %}
+assign cpuif_addr      = { {{-cpuif.signal("a_address")}}[{{cpuif.addr_width-1}}:{{lane_bits}}], {{lane_bits}}'b0};
+{%- endif %}
+assign cpuif_wr_data   = {{cpuif.signal("a_data")}};
+always_comb begin
+    for (int i = 0; i < {{cpuif.data_width_bytes}}; i++) begin
+        cpuif_wr_biten[i*8 +: 8] = {8{ {{-cpuif.signal("a_mask")}}[i]}};
+    end
+end
 
 // Next state
 logic tl_active_d;
@@ -86,32 +109,22 @@ always_ff {{get_always_ff_event(cpuif.reset)}} begin
     if ({{get_resetsignal(cpuif.reset)}}) begin
         tl_active_q    <= '0;
         tl_rsp_valid_q <= '0;
-        cpuif_req      <= '0;
     end else begin
         tl_active_q    <= tl_active_d;
         tl_rsp_valid_q <= tl_rsp_valid_d;
-        cpuif_req      <= tl_req_fwd;
     end
 end
 
-// Request fields, captured when a request is accepted
+// Response fields, captured when a request is accepted
 always_ff {{get_always_ff_event(cpuif.reset)}} begin
     if ({{get_resetsignal(cpuif.reset)}}) begin
         tl_rsp_is_read_q <= '0;
         tl_source_q      <= '0;
         tl_size_q        <= '0;
-        cpuif_req_is_wr  <= '0;
-        cpuif_addr       <= '0;
-        cpuif_wr_data    <= '0;
-        cpuif_wr_biten   <= '0;
     end else if (tl_a_accept) begin
         tl_rsp_is_read_q <= tl_a_is_get;
         tl_source_q      <= {{cpuif.signal("a_source")}};
         tl_size_q        <= {{cpuif.signal("a_size")}};
-        cpuif_req_is_wr  <= tl_a_is_put;
-        cpuif_addr       <= tl_a_addr;
-        cpuif_wr_data    <= {{cpuif.signal("a_data")}};
-        cpuif_wr_biten   <= tl_a_biten;
     end
 end
 
@@ -126,8 +139,9 @@ always_ff {{get_always_ff_event(cpuif.reset)}} begin
     end
 end
 
-// Only one transaction is handled at a time
-assign {{cpuif.signal("a_ready")}} = ~tl_active_q;
+// Only one transaction is handled at a time. A request is also held off while the register block
+// stalls either kind, so that a_ready does not depend on a_opcode.
+assign {{cpuif.signal("a_ready")}} = !tl_active_q && !cpuif_req_stall_rd && !cpuif_req_stall_wr;
 
 // D channel outputs, held stable while waiting for d_ready
 assign {{cpuif.signal("d_valid")}}   = tl_rsp_valid_q;
