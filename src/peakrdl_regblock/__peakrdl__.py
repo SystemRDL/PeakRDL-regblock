@@ -120,6 +120,15 @@ class Exporter(ExporterSubcommandPlugin):
         )
 
         arg_group.add_argument(
+            "--data-width",
+            type=int,
+            default=None,
+            help="""Override the CPU interface's data width. By default, the data width is
+            the widest register accesswidth in the regblock, or 32 bits if the regblock
+            implements no registers itself."""
+        )
+
+        arg_group.add_argument(
             "--rt-read-fanin",
             action="store_true",
             default=False,
@@ -223,6 +232,7 @@ class Exporter(ExporterSubcommandPlugin):
             retime_external_addrmap=retime_external_addrmap,
             generate_hwif_report=options.hwif_report,
             address_width=options.addr_width,
+            data_width=options.data_width,
             default_reset_activelow=default_reset_activelow,
             err_if_bad_addr=options.err_if_bad_addr or self.cfg['err_if_bad_addr'],
             err_if_bad_rw=options.err_if_bad_rw or self.cfg['err_if_bad_rw'],

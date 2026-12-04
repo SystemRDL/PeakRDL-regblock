@@ -1,0 +1,14 @@
+addrmap sub {
+    reg {
+        regwidth = 64;
+        accesswidth = 64;
+        field {} f;
+    } x;
+};
+
+addrmap top {
+    external sub a;
+    external sub b;
+    external sub c;
+    external sub d;
+};

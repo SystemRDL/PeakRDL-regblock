@@ -7,7 +7,7 @@ from systemrdl.node import RegfileNode, AddrmapNode
 
 from .utils import roundup_pow2, is_pow2
 
-from .utils import ref_is_internal
+from .utils import ref_is_internal, emit_note
 
 if TYPE_CHECKING:
     from .exporter import RegblockExporter
@@ -23,6 +23,7 @@ class DesignValidator(RDLListener):
         self.msg = self.top_node.env.msg
 
         self._contains_external_block_stack = [] # type: List[bool]
+        self._noted_width_source = False
 
     @property
     def top_node(self) -> 'AddrmapNode':
@@ -34,6 +35,18 @@ class DesignValidator(RDLListener):
             self.msg.fatal(
                 "Unable to export due to previous errors"
             )
+
+    def _note_width_source(self) -> None:
+        """Show the register that set the inferred width, once per export."""
+        widest = self.ds.widest_reg
+        if widest is None or self.ds.data_width_is_user_set or self._noted_width_source:
+            return
+        self._noted_width_source = True
+        emit_note(
+            self.msg,
+            f"the {self.ds.cpuif_data_width}-bit data width comes from the accesswidth of '{widest.get_path()}'",
+            widest.inst_src_ref
+        )
 
     def enter_Component(self, node: 'Node') -> Optional[WalkerAction]:
         if node.external and (node != self.top_node):
@@ -73,15 +86,25 @@ class DesignValidator(RDLListener):
         if (node.raw_address_offset % alignment) != 0:
             self.msg.error(
                 "Unaligned registers are not supported. Address offset of "
-                f"instance '{node.inst_name}' must be a multiple of {alignment}",
+                f"instance '{node.inst_name}' must be a multiple of {alignment} "
+                f"bytes, the width of the {self.exp.cpuif.data_width}-bit CPU bus "
+                f"({self.ds.cpuif_data_width_source}). "
+                f"The actual offset is 0x{node.raw_address_offset:x}. "
+                f"Move '{node.get_path()}' to an offset that is a multiple of {alignment} bytes.",
                 node.inst_src_ref
             )
+            self._note_width_source()
         if node.is_array and (node.array_stride % alignment) != 0: # type: ignore # is_array implies stride is not none
             self.msg.error(
                 "Unaligned registers are not supported. Address stride of "
-                f"instance array '{node.inst_name}' must be a multiple of {alignment}",
+                f"instance array '{node.inst_name}' must be a multiple of {alignment} "
+                f"bytes, the width of the {self.exp.cpuif.data_width}-bit CPU bus "
+                f"({self.ds.cpuif_data_width_source}). "
+                f"The actual stride is 0x{node.array_stride:x}. "
+                f"Adjust the stride of '{node.get_path()}' to a multiple of {alignment} bytes.",
                 node.inst_src_ref
             )
+            self._note_width_source()
 
         if not isinstance(node, RegNode):
             # Entering a block-like node
@@ -112,12 +135,17 @@ class DesignValidator(RDLListener):
         if accesswidth < regwidth:
             # register is 'wide'
             if accesswidth != self.exp.cpuif.data_width:
+                remedy = f"set accesswidth = {self.exp.cpuif.data_width} on this register"
+                if self.ds.data_width_is_user_set:
+                    remedy += f", or change --data-width to {accesswidth} if all other registers permit it"
                 self.msg.error(
-                    f"Multi-word registers that have an accesswidth ({accesswidth}) "
-                    "that are inconsistent with this regblock's CPU bus width "
-                    f"({self.exp.cpuif.data_width}) are not supported.",
+                    f"Multi-word register '{node.get_path()}' has regwidth {regwidth} bits and "
+                    f"accesswidth {accesswidth} bits, which is inconsistent with this regblock's "
+                    f"{self.exp.cpuif.data_width}-bit CPU bus ({self.ds.cpuif_data_width_source}). "
+                    f"To use a consistent accesswidth, {remedy}.",
                     node.inst_src_ref
                 )
+                self._note_width_source()
 
 
     def enter_Field(self, node: 'FieldNode') -> None:

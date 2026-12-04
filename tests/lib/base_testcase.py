@@ -39,6 +39,7 @@ class BaseTestCase(unittest.TestCase):
     retime_external = False
     default_reset_activelow = False
     default_reset_async = False
+    data_width = None # type: Optional[int]
     err_if_bad_addr = False
     err_if_bad_rw = False
 
@@ -120,6 +121,7 @@ class BaseTestCase(unittest.TestCase):
             retime_external_addrmap=self.retime_external,
             default_reset_activelow=self.default_reset_activelow,
             default_reset_async=self.default_reset_async,
+            data_width=self.data_width,
             err_if_bad_addr=self.err_if_bad_addr,
             err_if_bad_rw=self.err_if_bad_rw,
         )

@@ -3,14 +3,14 @@ from typing import TYPE_CHECKING, Union, Any, Type, Optional, Set, List
 from collections import OrderedDict
 
 import jinja2 as jj
-from systemrdl.node import AddrmapNode, RootNode
+from systemrdl.node import AddrmapNode, AddressableNode, RootNode
 
 from .addr_decode import AddressDecode
 from .field_logic import FieldLogic
 from .dereferencer import Dereferencer
 from .readback import Readback
 from .identifier_filter import kw_filter as kwf
-from .utils import clog2
+from .utils import clog2, is_pow2, emit_note
 from .scan_design import DesignScanner
 from .validate_design import DesignValidator
 from .cpuif import CpuifBase
@@ -23,7 +23,7 @@ from .parity import ParityErrorReduceGenerator
 from .sv_int import SVInt
 
 if TYPE_CHECKING:
-    from systemrdl.node import SignalNode
+    from systemrdl.node import SignalNode, RegNode
     from systemrdl.rdltypes import UserEnum
 
 class RegblockExporter:
@@ -116,6 +116,12 @@ class RegblockExporter:
         address_width: int
             Override the CPU interface's address width. By default, address width
             is sized to the contents of the regblock.
+        data_width: int
+            Override the CPU interface's data width. By default, the data width
+            is the widest register accesswidth in the regblock, or 32 bits if
+            the regblock implements no registers itself. Contents of external
+            components are not scanned. Must be a power of two of at least
+            8 bits and at least as wide as every scanned register's accesswidth.
         default_reset_activelow: bool
             If overriden to True, default reset is active-low instead of active-high.
         default_reset_async: bool
@@ -262,6 +268,12 @@ class DesignState:
         self.module_name = kwargs.pop("module_name", None) or kwf(self.top_node.inst_name) # type: str
         self.package_name = kwargs.pop("package_name", None) or (self.module_name + "_pkg") # type: str
         user_addr_width = kwargs.pop("address_width", None) # type: Optional[int]
+        user_data_width = kwargs.pop("data_width", None) # type: Optional[int]
+        if user_data_width is not None and (user_data_width < 8 or not is_pow2(user_data_width)):
+            msg.fatal(
+                f"--data-width must be a power of two of at least 8 bits, got {user_data_width}. "
+                "Choose 8, 16, 32, 64, ... or omit --data-width to infer it."
+            )
 
         # Pipelining options
         self.retime_read_fanin = kwargs.pop("retime_read_fanin", False) # type: bool
@@ -283,6 +295,11 @@ class DesignState:
         # Info about the design
         #------------------------
         self.cpuif_data_width = 0
+        self.widest_reg = None # type: Optional[RegNode]
+        self.cpuif_data_width_source = ""
+        self.data_width_is_user_set = False
+        self.skipped_external_nodes = [] # type: List[AddressableNode]
+        self.skipped_external_count = 0
 
         # Collections of signals that were actually referenced by the design
         self.in_hier_signal_paths = set() # type: Set[str]
@@ -304,18 +321,43 @@ class DesignState:
         DesignScanner(self).do_scan()
 
         if self.cpuif_data_width == 0:
-            # Scanner did not find any registers in the design being exported,
-            # so the width is not known.
-            # Assume 32-bits
+            # Read fanin retiming has little benefit when no registers are implemented.
+            self.retime_read_fanin = False
+
+        if user_data_width is not None:
+            if user_data_width < self.cpuif_data_width:
+                assert self.widest_reg is not None
+                msg.fatal(
+                    f"--data-width {user_data_width} is narrower than register "
+                    f"'{self.widest_reg.get_path()}', whose accesswidth is {self.cpuif_data_width} bits. "
+                    f"Use --data-width {self.cpuif_data_width} or larger, or omit --data-width to infer it.",
+                    self.widest_reg.inst_src_ref
+                )
+            self.cpuif_data_width = user_data_width
+            self.cpuif_data_width_source = "set by --data-width"
+            self.data_width_is_user_set = True
+        elif self.cpuif_data_width == 0:
+            top_path = self.top_node.get_path()
             msg.warning(
-                "Addrmap being exported only contains external components. Unable to infer the CPUIF bus width. Assuming 32-bits.",
+                f"Unable to infer the CPU interface data width of '{top_path}': it implements no "
+                "registers itself. Assuming 32 bits. Set --data-width (data_width in the Python API) "
+                "to override.",
                 self.top_node.def_src_ref
             )
+            for ext_node in self.skipped_external_nodes:
+                emit_note(
+                    msg,
+                    f"'{ext_node.get_rel_path(self.top_node)}' is external, so it is not scanned",
+                    ext_node.inst_src_ref
+                )
+            if self.skipped_external_count > len(self.skipped_external_nodes):
+                emit_note(
+                    msg,
+                    f"... and {self.skipped_external_count - len(self.skipped_external_nodes)} more external components",
+                    None
+                )
             self.cpuif_data_width = 32
-
-            # Also, to avoid silly edge cases, disable read fanin retiming since
-            # it has little benefit anyways
-            self.retime_read_fanin = False
+            self.cpuif_data_width_source = "assumed; nothing to infer it from"
 
         #------------------------
         # Min address width encloses the total size AND at least 1 useful address bit

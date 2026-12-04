@@ -3,6 +3,8 @@ from typing import Match, Union, Optional
 
 from systemrdl.rdltypes.references import PropertyReference
 from systemrdl.node import Node, AddrmapNode
+from systemrdl.messages import MessageHandler, Severity
+from systemrdl.source_ref import SourceRefBase
 
 from .identifier_filter import kw_filter as kwf
 from .sv_int import SVInt
@@ -102,3 +104,14 @@ def do_bitswap(value: Union[SVInt, str]) -> Union[SVInt, str]:
             vswap = (vswap << 1) + (v & 1)
             v >>= 1
         return SVInt(vswap, value.width)
+
+
+def emit_note(msg: MessageHandler, text: str, src_ref: Optional[SourceRefBase]) -> None:
+    """
+    Print an ``info:`` note with its own source excerpt.
+
+    ``MessageHandler.info`` takes no source reference and INFO is below the
+    default verbosity, so go straight to the printer. Notes always follow a
+    warning or error that is shown at default verbosity.
+    """
+    msg.printer.print_message(Severity.INFO, text, src_ref)
