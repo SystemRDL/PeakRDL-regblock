@@ -83,13 +83,19 @@ class DesignScanner(RDLListener):
     def enter_AddressableComponent(self, node: 'AddressableNode') -> None:
         if node.external and node != self.top_node:
             self.ds.has_external_addressable = True
+            self.ds.skipped_external_count += 1
+            if len(self.ds.skipped_external_nodes) < 3:
+                self.ds.skipped_external_nodes.append(node)
             if not isinstance(node, RegNode):
                 self.ds.has_external_block = True
 
     def enter_Reg(self, node: 'RegNode') -> None:
         # The CPUIF's bus width is sized according to the largest accesswidth in the design
         accesswidth = node.get_property('accesswidth')
-        self.ds.cpuif_data_width = max(self.ds.cpuif_data_width, accesswidth)
+        if accesswidth > self.ds.cpuif_data_width:
+            self.ds.cpuif_data_width = accesswidth
+            self.ds.widest_reg = node
+            self.ds.cpuif_data_width_source = f"the accesswidth of '{node.get_path()}'"
 
         if node.get_property('buffer_writes') and not node.external:
             self.ds.has_buffered_write_regs = True

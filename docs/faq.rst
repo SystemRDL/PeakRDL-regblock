@@ -129,3 +129,41 @@ If you encounter a lint violation, please carefully review and consider waiving
 it if it does not pose an actual danger. If you still believe it is a problem,
 please let us know by `submitting an issue <https://github.com/SystemRDL/PeakRDL-regblock/issues>`_
 that describes the problem.
+
+
+Why do I get "Unable to infer the CPU interface data width"?
+------------------------------------------------------------
+The CPU interface data width is the widest ``accesswidth`` among the registers
+that the regblock implements itself. The contents of ``external`` components are
+not scanned, since that logic lives outside the generated block. If the exported
+addrmap has no internal registers (for example it contains only external
+components), the width cannot be inferred and 32 bits is assumed. The warning
+lists the external components that were skipped.
+
+If 32 bits is what your external components expect, nothing needs to change.
+Otherwise set the width explicitly with ``--data-width`` on the command line
+(``data_width`` in the Python API):
+
+.. code-block:: bash
+
+    peakrdl regblock top.rdl -o out/ --data-width 64
+
+The value must be a power of two of at least 8, and not narrower than any
+internal register's ``accesswidth``.
+
+
+Why do I get "Unaligned registers are not supported"?
+-----------------------------------------------------
+Every register, and every array stride, must be a multiple of the CPU interface
+data width in bytes. The error reports the width in use and where it came from
+(the widest register, or ``--data-width``). Move the instance to an aligned
+address, adjust the array stride, or choose a smaller ``--data-width`` if you set
+it yourself.
+
+
+Why do I get "Multi-word register ... is inconsistent with this regblock's CPU bus width"?
+------------------------------------------------------------------------------------------
+A register whose ``regwidth`` is larger than its ``accesswidth`` is accessed in
+several bus words, and its ``accesswidth`` must equal the CPU bus width. Set
+``accesswidth`` on that register to the width the message reports, or change
+``--data-width`` if you chose it explicitly.

@@ -1,0 +1,7 @@
+addrmap top {
+    reg {
+        regwidth = 64;
+        accesswidth = 32;
+        field {} f;
+    } x;
+};

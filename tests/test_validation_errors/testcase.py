@@ -10,7 +10,7 @@ class TestValidationErrors(BaseTestCase):
         # Stub usual pre-test setup
         pass
 
-    def assert_validate_error(self, rdl_file: str, err_regex: str) -> None:
+    def assert_validate_error(self, rdl_file: str, err_regex: str) -> str:
         self.rdl_file = rdl_file
         f = io.StringIO()
         with contextlib.redirect_stderr(f):
@@ -18,6 +18,7 @@ class TestValidationErrors(BaseTestCase):
                 self.export_regblock()
         stderr = f.getvalue()
         self.assertRegex(stderr, err_regex)
+        return stderr
 
 
     def test_unaligned_reg(self) -> None:
@@ -47,8 +48,64 @@ class TestValidationErrors(BaseTestCase):
     def test_inconsistent_accesswidth(self) -> None:
         self.assert_validate_error(
             "inconsistent_accesswidth.rdl",
-            r"Multi-word registers that have an accesswidth \(16\) that are inconsistent with this regblock's CPU bus width \(32\) are not supported",
+            r"(?s)Multi-word register 'regblock.y' has regwidth 32 bits and accesswidth 16 bits.*"
+            r"32-bit CPU bus \(the accesswidth of 'regblock.x'\).*set accesswidth = 32.*"
+            r"the 32-bit data width comes from the accesswidth of 'regblock.x'",
         )
+
+    def test_invalid_data_width(self) -> None:
+        for width in (-8, 0, 4, 24):
+            with self.subTest(data_width=width):
+                self.data_width = width
+                self.assert_validate_error(
+                    "data_width.rdl",
+                    rf"--data-width must be a power of two of at least 8 bits, got {width}",
+                )
+
+    def test_data_width_too_narrow(self) -> None:
+        self.data_width = 16
+        stderr = self.assert_validate_error(
+            "data_width.rdl",
+            r"--data-width 16.*'regblock.x'.*accesswidth is 32 bits",
+        )
+        self.assertIn("--data-width 32", stderr)
+
+    def test_data_width_inconsistent_accesswidth(self) -> None:
+        self.data_width = 64
+        self.assert_validate_error(
+            "data_width_wide.rdl",
+            r"'regblock.x'.*regwidth 64 bits.*accesswidth 32 bits.*"
+            r"64-bit CPU bus.*set by --data-width.*set accesswidth = 64.*change --data-width to 32",
+        )
+
+    def test_external_only_data_width_warning(self) -> None:
+        self.rdl_file = "data_width_external.rdl"
+        f = io.StringIO()
+        with contextlib.redirect_stderr(f):
+            self.export_regblock()
+        stderr = f.getvalue()
+        self.assertRegex(stderr, r"Unable to infer.*'regblock'")
+        for name in ("a", "b", "c"):
+            self.assertIn(f"'{name}' is external, so it is not scanned", stderr)
+        self.assertIn("and 1 more external components", stderr)
+        self.assertIn("Assuming 32 bits", stderr)
+        self.assertIn("--data-width (data_width in the Python API)", stderr)
+        self.assertEqual(self.exporter.ds.cpuif_data_width, 32)
+
+    def test_external_only_data_width_override(self) -> None:
+        self.rdl_file = "data_width_external.rdl"
+        self.data_width = 64
+        f = io.StringIO()
+        with contextlib.redirect_stderr(f):
+            self.export_regblock()
+        self.assertNotIn("Unable to infer", f.getvalue())
+        self.assertEqual(self.exporter.ds.cpuif_data_width, 64)
+
+    def test_data_width_wider_than_register(self) -> None:
+        self.rdl_file = "data_width.rdl"
+        self.data_width = 64
+        self.export_regblock()
+        self.assertEqual(self.exporter.ds.cpuif_data_width, 64)
 
     def test_unbuffered_wide_w_fields(self) -> None:
         self.assert_validate_error(
