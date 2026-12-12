@@ -2,7 +2,7 @@ function automatic bit [{{low_addr_width-1}}:0] ad_low(bit [{{ds.addr_width-1}}:
     return addr[{{low_addr_width-1}}:0];
 endfunction
 function automatic bit [{{high_addr_width-1}}:0] ad_hi(bit [{{ds.addr_width-1}}:0] addr);
-    return addr[{{ds.addr_width-1}}:{{low_addr_width}}];
+    return addr[{{readback_addr_width-1}}:{{low_addr_width}}];
 endfunction
 
 // readback stage 1
@@ -62,16 +62,28 @@ always_ff {{get_always_ff_event(cpuif.reset)}} begin
 end
 {% endif %}
 
+{%- macro select_register_readback() %}
+{%- if readback_addr_width < ds.addr_width %}
+if(readback_addr_rt[{{ds.addr_width-1}}:{{readback_addr_width}}] == '0) begin
+    readback_data = readback_data_rt[ad_hi(readback_addr_rt)];
+end else begin
+    readback_data = '0;
+end
+{%- else %}
+readback_data = readback_data_rt[ad_hi(readback_addr_rt)];
+{%- endif %}
+{%- endmacro %}
+
 // readback stage 2
 always_comb begin
     {%- if ds.has_external_block %}
     if(readback_is_ext_block) begin
         readback_data = readback_ext_block_data_rt;
     end else begin
-        readback_data = readback_data_rt[readback_addr_rt[{{ds.addr_width-1}}:{{low_addr_width}}]];
+        {{select_register_readback()|trim|indent(width=8)}}
     end
     {%- else %}
-    readback_data = readback_data_rt[readback_addr_rt[{{ds.addr_width-1}}:{{low_addr_width}}]];
+    {{select_register_readback()|trim|indent}}
     {%- endif %}
     readback_done = readback_done_rt;
     {%- if ds.err_if_bad_addr or ds.err_if_bad_rw %}

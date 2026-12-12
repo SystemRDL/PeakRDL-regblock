@@ -67,9 +67,15 @@ class Readback:
         # Split in the middle of the "relevant" address bits - the ones that
         # actually contribute to addressing in the regblock
         unused_low_addr_bits = clog2(self.exp.cpuif.data_width_bytes)
-        relevant_addr_width = self.ds.addr_width - unused_low_addr_bits
+        # Partition the discrete readback addresses, not the full bus aperture.
+        # Keep at least two useful bits so the requested pipeline is preserved
+        # for a small readable window on an otherwise wide interface.
+        readback_addr_width = max(
+            self.ds.max_readback_address.bit_length(), unused_low_addr_bits + 2
+        )
+        relevant_addr_width = readback_addr_width - unused_low_addr_bits
         low_addr_width = (relevant_addr_width // 2) + unused_low_addr_bits
-        high_addr_width = self.ds.addr_width - low_addr_width
+        high_addr_width = readback_addr_width - low_addr_width
 
         mux_gen = RetimedReadbackMuxGenerator(self.exp)
         mux_impl = mux_gen.get_content(self.ds.top_node)
@@ -91,6 +97,7 @@ class Readback:
             "ds": self.ds,
             "low_addr_width": low_addr_width,
             "high_addr_width": high_addr_width,
+            "readback_addr_width": readback_addr_width,
             'get_always_ff_event': self.exp.dereferencer.get_always_ff_event,
             'get_resetsignal': self.exp.dereferencer.get_resetsignal,
         }

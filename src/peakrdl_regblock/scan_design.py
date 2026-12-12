@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING, Optional
 
 from systemrdl.walker import RDLListener, RDLWalker, WalkerAction
-from systemrdl.node import SignalNode, RegNode
+from systemrdl.node import AddressableNode, SignalNode, RegNode
 
 if TYPE_CHECKING:
-    from systemrdl.node import Node, FieldNode, AddressableNode, AddrmapNode
+    from systemrdl.node import Node, FieldNode, AddrmapNode
     from .exporter import DesignState
 
 
@@ -91,10 +91,30 @@ class DesignScanner(RDLListener):
         accesswidth = node.get_property('accesswidth')
         self.ds.cpuif_data_width = max(self.ds.cpuif_data_width, accesswidth)
 
+        if self.ds.retime_read_fanin and node.has_sw_readable:
+            # Discrete external registers still use the banked mux; only
+            # external address ranges use the separate readback path.
+            self._record_readback_address(node)
+
         if node.get_property('buffer_writes') and not node.external:
             self.ds.has_buffered_write_regs = True
         if node.get_property('buffer_reads') and not node.external:
             self.ds.has_buffered_read_regs = True
+
+    def _record_readback_address(self, node: RegNode) -> None:
+        # The walker visits one representative of each array. Include the
+        # final element of every enclosing array without unrolling the model.
+        last = node.raw_absolute_address - self.top_node.raw_absolute_address + node.size - 1
+        current: Optional[Node] = node
+        while isinstance(current, AddressableNode) and current != self.top_node:
+            if current.array_dimensions:
+                assert current.array_stride is not None
+                count = 1
+                for dimension in current.array_dimensions:
+                    count *= dimension
+                last += (count - 1) * current.array_stride
+            current = current.parent
+        self.ds.max_readback_address = max(self.ds.max_readback_address, last)
 
     def enter_Signal(self, node: 'SignalNode') -> None:
         if node.get_property('field_reset'):
