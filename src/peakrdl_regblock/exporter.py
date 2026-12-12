@@ -283,6 +283,7 @@ class DesignState:
         # Info about the design
         #------------------------
         self.cpuif_data_width = 0
+        self.max_readback_address = 0
 
         # Collections of signals that were actually referenced by the design
         self.in_hier_signal_paths = set() # type: Set[str]
