@@ -144,7 +144,7 @@ interface tlul_intf_driver #(
         // d_corrupt must accompany a denied AccessAckData, and is reserved on AccessAck
         assert (cb.d_corrupt == (cb.d_denied && (req.rsp_opcode == AccessAckData)))
           else $error("d_corrupt is %0d with d_denied %0d", cb.d_corrupt, cb.d_denied);
-        req.rsp_mbx.put('{denied: cb.d_denied, data: cb.d_data});
+        req.rsp_mbx.put(response_t'{denied: cb.d_denied, data: cb.d_data});
       end
     end
   end
